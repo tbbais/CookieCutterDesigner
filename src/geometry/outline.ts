@@ -1,4 +1,4 @@
-import type { BoundingBox, Polygon, Vec2 } from './types'
+import type { BoundingBox, DetailLine, Polygon, Vec2 } from './types'
 
 /** Signed area. Positive for counter-clockwise polygons. */
 export function signedArea(poly: readonly Vec2[]): number {
@@ -75,4 +75,14 @@ export function normalizeOutline(poly: Polygon, target: NormalizeTarget = {}): P
   if (target.width !== undefined) result = scaleToWidth(result, target.width)
   else if (target.height !== undefined) result = scaleToHeight(result, target.height)
   return centerPolygon(result)
+}
+
+/** Mirror a polygon about the y-axis (x -> -x), keeping counter-clockwise winding. */
+export function mirrorX(poly: Polygon): Polygon {
+  return ensureCCW(poly.map(([x, y]) => [-x, y] as Vec2))
+}
+
+/** Mirror open detail lines about the y-axis (x -> -x). */
+export function mirrorLinesX(lines: readonly DetailLine[]): DetailLine[] {
+  return lines.map((l) => l.map(([x, y]) => [-x, y] as Vec2))
 }

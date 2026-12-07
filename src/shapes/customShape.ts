@@ -1,9 +1,9 @@
 import { roundCorners } from '../geometry/offset'
 import { boundingBox, dedupe, ensureCCW, normalizeOutline, type NormalizeTarget } from '../geometry/outline'
-import type { Polygon, Vec2 } from '../geometry/types'
+import type { DetailLine, Polygon, Vec2 } from '../geometry/types'
 import type { ShapePreset } from './presets'
 
-export type CustomShapeSource = 'drawn' | 'svg' | 'preset-copy'
+export type CustomShapeSource = 'drawn' | 'svg' | 'preset-copy' | 'photo'
 
 export interface CustomShape {
   id: string
@@ -17,7 +17,16 @@ export interface CustomShape {
   /** Corner radius in mm, 0 (sharp) to MAX_CORNER_RADIUS. */
   cornerRadius: number
   source: CustomShapeSource
+  /**
+   * Optional open detail lines (eyes, whiskers) in the same units as `points`. They become thin ribs in the
+   * cutter, pusher slots and stamp grooves. Mapped to mm with the transform of resolveOutlineWithTransform.
+   */
+  details?: DetailLine[]
 }
+
+/** Limits for detail lines (also enforced by the project file validator). */
+export const MAX_DETAIL_LINES = 40
+export const MAX_DETAIL_POINTS = 200
 
 export const MAX_CORNER_RADIUS = 2
 /** Editable point budget when copying a preset (full outline / mirrored half). */
@@ -80,9 +89,56 @@ function isCustom(source: OutlineSource): source is CustomShape {
  * Needs `await initGeometry()` when the radius is > 0.
  */
 export function resolveOutline(source: OutlineSource, size: NormalizeTarget, cornerRadius?: number): Polygon {
+  return resolveOutlineWithTransform(source, size, cornerRadius).polygon
+}
+
+/** Maps a point in shape space (the units of CustomShape.points) to mm: `p * scale + (tx, ty)`. */
+export interface ShapeTransform {
+  scale: number
+  tx: number
+  ty: number
+}
+
+/**
+ * Like resolveOutline, but also returns the transform from the shape's own units to the final mm outline,
+ * so detail lines can be placed with exactly the same scale and centering. The transform is the uniform
+ * scale, the centering of the scaled outline, and the centering after corner rounding (rounding can move
+ * the bounding box a little).
+ */
+export function resolveOutlineWithTransform(
+  source: OutlineSource,
+  size: NormalizeTarget,
+  cornerRadius?: number,
+): { polygon: Polygon; transform: ShapeTransform } {
   const base = isCustom(source) ? resolveCustomShapeRaw(source) : source.create()
   const radius = cornerRadius ?? (isCustom(source) ? source.cornerRadius : 0)
-  return normalizeOutline(roundOutline(normalizeOutline(base, size), radius), {})
+  const clean = ensureCCW(dedupe(base))
+  const b = boundingBox(clean)
+  const scale = size.width !== undefined ? size.width / b.width : size.height !== undefined ? size.height / b.height : 1
+  const scaled = normalizeOutline(base, size)
+  // normalizeOutline centered `clean * scale` on its bounding box center.
+  const tx1 = -((b.minX + b.maxX) / 2) * scale
+  const ty1 = -((b.minY + b.maxY) / 2) * scale
+  const rounded = roundOutline(scaled, radius)
+  const rb = boundingBox(rounded)
+  const tx2 = -(rb.minX + rb.maxX) / 2
+  const ty2 = -(rb.minY + rb.maxY) / 2
+  return {
+    polygon: normalizeOutline(rounded, {}),
+    transform: { scale, tx: tx1 + tx2, ty: ty1 + ty2 },
+  }
+}
+
+/** The detail lines of a shape; with `mirror` every line also gets a mirrored copy on the left half. */
+export function resolveDetailLines(shape: Pick<CustomShape, 'mirror' | 'details'>): DetailLine[] {
+  const lines = shape.details ?? []
+  if (!shape.mirror) return lines
+  return [...lines, ...lines.map((l) => l.map(([x, y]) => [-x, y] as Vec2))]
+}
+
+/** Apply a shape transform to detail lines (shape units to mm). */
+export function mapDetailLines(lines: readonly DetailLine[], t: ShapeTransform): DetailLine[] {
+  return lines.map((line) => line.map(([x, y]) => [x * t.scale + t.tx, y * t.scale + t.ty] as Vec2))
 }
 
 // ---------- preset -> custom ----------

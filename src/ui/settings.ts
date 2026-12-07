@@ -1,6 +1,10 @@
 import {
   DEFAULT_CUTTER_PARAMS,
   DEFAULT_OFFSET_OPTIONS,
+  DEFAULT_PUSHER_PARAMS,
+  DEFAULT_RIB_HEADROOM,
+  DEFAULT_RIB_PARAMS,
+  DEFAULT_STAMP_PARAMS,
   DEFAULT_WARNING_THRESHOLDS,
   type WarningThresholds,
 } from '../config/defaults'
@@ -13,13 +17,25 @@ import {
 } from '../config/printers'
 import { detectLanguage, isLang, type Lang } from '../i18n/dictionaries'
 import { SHAPE_PRESETS } from '../shapes/presets'
-import type { CutterParams, OffsetOptions } from '../geometry/types'
+import type { CutterParams, OffsetOptions, PusherParams, StampParams } from '../geometry/types'
 
 export const SETTINGS_KEY = 'cookie-cutter-designer:settings:v1'
 export const CUSTOM_ID = 'custom'
 export const MATERIAL_IDS = ['pla', 'petg', 'tpu', CUSTOM_ID] as const
 
 export type SizeMode = 'width' | 'height'
+export type Mode = 'cutter' | 'stamp'
+export type PartView = 'cutter' | 'pusher' | 'both'
+export type ExportFormat = 'stl' | '3mf'
+
+/** Detail rib settings. The rib height is relative to the cutter: height - headroom (see resolveRibParams). */
+export interface RibSettings {
+  ribWidth: number
+  /** How far (mm) the ribs stop below the cutting edge. */
+  headroom: number
+  wallOverlap: number
+  endType: 'round' | 'square'
+}
 
 export interface Settings {
   shapeId: string
@@ -38,6 +54,17 @@ export interface Settings {
   thresholds: WarningThresholds
   offset: OffsetOptions
   lang: Lang
+  mode: Mode
+  stamp: StampParams
+  /** Also make a pusher for the cutter. Its clearance always follows the cutter clearance. */
+  pusherEnabled: boolean
+  pusher: PusherParams
+  /** Which part(s) the preview shows when the pusher is on. */
+  partView: PartView
+  ribs: RibSettings
+  exportFormat: ExportFormat
+  /** Print cutter and stamp mirrored, because they are used flipped over. */
+  mirrorForUse: boolean
 }
 
 export interface Limits {
@@ -57,6 +84,34 @@ export const PARAM_LIMITS = {
   taper: { min: 0, max: 10, step: 0.5 },
   clearance: { min: 0, max: 1, step: 0.05 },
 } satisfies Record<string, Limits>
+
+export const STAMP_LIMITS = {
+  blockWidth: { min: 20, max: 200, step: 1 },
+  blockDepth: { min: 20, max: 200, step: 1 },
+  blockHeight: { min: 2, max: 40, step: 0.5 },
+  cornerRadius: { min: 0, max: 20, step: 0.5 },
+  minMargin: { min: 0, max: 30, step: 0.5 },
+  cavityDepth: { min: 0.5, max: 30, step: 0.5 },
+  clearance: { min: 0, max: 1, step: 0.05 },
+  draftPerMm: { min: 0, max: 0.5, step: 0.01 },
+  sliceHeight: { min: 0.1, max: 2, step: 0.05 },
+  notchRadius: { min: 0, max: 20, step: 0.5 },
+  ribHeight: { min: 0.1, max: 3, step: 0.05 },
+} satisfies Record<keyof StampParams, Limits>
+
+export const PUSHER_LIMITS = {
+  thickness: { min: 1, max: 10, step: 0.1 },
+  gap: { min: 0, max: 2, step: 0.05 },
+  handleDiameter: { min: 0, max: 40, step: 0.5 },
+  handleHeight: { min: 0, max: 60, step: 0.5 },
+  handleFit: { min: 0.5, max: 1, step: 0.05 },
+} satisfies Record<'thickness' | 'gap' | 'handleDiameter' | 'handleHeight' | 'handleFit', Limits>
+
+export const RIB_LIMITS = {
+  ribWidth: { min: 0.2, max: 3, step: 0.05 },
+  headroom: { min: 0.5, max: 30, step: 0.5 },
+  wallOverlap: { min: 0, max: 3, step: 0.1 },
+} satisfies Record<'ribWidth' | 'headroom' | 'wallOverlap', Limits>
 
 export const PRINTER_LIMITS = {
   nozzleDiameter: { min: 0.1, max: 2, step: 0.05 },
@@ -92,6 +147,19 @@ export function defaultSettings(lang: Lang): Settings {
     thresholds: { ...DEFAULT_WARNING_THRESHOLDS },
     offset: { ...DEFAULT_OFFSET_OPTIONS },
     lang,
+    mode: 'cutter',
+    stamp: { ...DEFAULT_STAMP_PARAMS },
+    pusherEnabled: false,
+    pusher: { ...DEFAULT_PUSHER_PARAMS },
+    partView: 'both',
+    ribs: {
+      ribWidth: DEFAULT_RIB_PARAMS.ribWidth,
+      headroom: DEFAULT_RIB_HEADROOM,
+      wallOverlap: DEFAULT_RIB_PARAMS.wallOverlap,
+      endType: DEFAULT_RIB_PARAMS.endType,
+    },
+    exportFormat: 'stl',
+    mirrorForUse: true,
   }
 }
 
@@ -170,6 +238,43 @@ export function parseSettings(raw: unknown, lang: Lang, customShapeIds: readonly
     .filter((s) => s.id !== CUSTOM_ID && !PRINTER_PROFILES.some((b) => b.id === s.id))
   const printerIds = [CUSTOM_ID, ...PRINTER_PROFILES.map((b) => b.id), ...savedPrinters.map((s) => s.id)]
 
+  const sp = isRec(raw.stamp) ? raw.stamp : {}
+  const S = STAMP_LIMITS
+  const blockHeight = numIn(sp.blockHeight, d.stamp.blockHeight, S.blockHeight)
+  const stamp: StampParams = {
+    blockWidth: numIn(sp.blockWidth, d.stamp.blockWidth, S.blockWidth),
+    blockDepth: numIn(sp.blockDepth, d.stamp.blockDepth, S.blockDepth),
+    blockHeight,
+    cornerRadius: numIn(sp.cornerRadius, d.stamp.cornerRadius, S.cornerRadius),
+    minMargin: numIn(sp.minMargin, d.stamp.minMargin, S.minMargin),
+    // The cavity must stay shallower than the block.
+    cavityDepth: Math.min(numIn(sp.cavityDepth, d.stamp.cavityDepth, S.cavityDepth), blockHeight - S.cavityDepth.min),
+    clearance: numIn(sp.clearance, d.stamp.clearance, S.clearance),
+    draftPerMm: numIn(sp.draftPerMm, d.stamp.draftPerMm, S.draftPerMm),
+    sliceHeight: numIn(sp.sliceHeight, d.stamp.sliceHeight, S.sliceHeight),
+    notchRadius: numIn(sp.notchRadius, d.stamp.notchRadius, S.notchRadius),
+    ribHeight: numIn(sp.ribHeight, d.stamp.ribHeight, S.ribHeight),
+  }
+
+  const pp = isRec(raw.pusher) ? raw.pusher : {}
+  const PL = PUSHER_LIMITS
+  const pusher: PusherParams = {
+    thickness: numIn(pp.thickness, d.pusher.thickness, PL.thickness),
+    gap: numIn(pp.gap, d.pusher.gap, PL.gap),
+    clearance: params.clearance,
+    handleDiameter: numIn(pp.handleDiameter, d.pusher.handleDiameter, PL.handleDiameter),
+    handleHeight: numIn(pp.handleHeight, d.pusher.handleHeight, PL.handleHeight),
+    handleFit: numIn(pp.handleFit, d.pusher.handleFit, PL.handleFit),
+  }
+
+  const rp = isRec(raw.ribs) ? raw.ribs : {}
+  const ribs: RibSettings = {
+    ribWidth: numIn(rp.ribWidth, d.ribs.ribWidth, RIB_LIMITS.ribWidth),
+    headroom: numIn(rp.headroom, d.ribs.headroom, RIB_LIMITS.headroom),
+    wallOverlap: numIn(rp.wallOverlap, d.ribs.wallOverlap, RIB_LIMITS.wallOverlap),
+    endType: rp.endType === 'square' ? 'square' : 'round',
+  }
+
   return {
     shapeId,
     sizeMode: raw.sizeMode === 'height' ? 'height' : 'width',
@@ -184,6 +289,14 @@ export function parseSettings(raw: unknown, lang: Lang, customShapeIds: readonly
     thresholds,
     offset,
     lang: isLang(raw.lang) ? raw.lang : lang,
+    mode: raw.mode === 'stamp' ? 'stamp' : 'cutter',
+    stamp,
+    pusherEnabled: raw.pusherEnabled === true,
+    pusher,
+    partView: raw.partView === 'cutter' || raw.partView === 'pusher' ? raw.partView : 'both',
+    ribs,
+    exportFormat: raw.exportFormat === '3mf' ? '3mf' : 'stl',
+    mirrorForUse: raw.mirrorForUse !== false,
   }
 }
 

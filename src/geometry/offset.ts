@@ -22,7 +22,8 @@ export function initGeometry(): Promise<void> {
   return loading
 }
 
-function getClipper(): clipperLib.ClipperLibWrapper {
+/** The initialised Clipper instance (throws before initGeometry resolved). */
+export function getClipper(): clipperLib.ClipperLibWrapper {
   if (!clipper) throw new Error('Geometry is not initialised: await initGeometry() first')
   return clipper
 }

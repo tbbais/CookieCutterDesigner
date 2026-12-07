@@ -1,7 +1,7 @@
-import type { Vec2 } from '../geometry/types'
+import type { DetailLine, Vec2 } from '../geometry/types'
 import type { Lang } from '../i18n/dictionaries'
 import { parseSettings, type Settings } from '../ui/settings'
-import { clampCornerRadius, minPoints, type CustomShape, type CustomShapeSource } from './customShape'
+import { MAX_DETAIL_LINES, MAX_DETAIL_POINTS, clampCornerRadius, minPoints, type CustomShape, type CustomShapeSource } from './customShape'
 
 export const PROJECT_FORMAT = 'cookie-cutter-designer'
 export const PROJECT_VERSION = 1
@@ -30,7 +30,7 @@ export type ProjectResult =
 
 type Rec = Record<string, unknown>
 const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v)
-const SOURCES: CustomShapeSource[] = ['drawn', 'svg', 'preset-copy']
+const SOURCES: CustomShapeSource[] = ['drawn', 'svg', 'preset-copy', 'photo']
 
 /** Validate one custom shape from untrusted data; null if it is unusable. Radius is clamped, name trimmed. */
 export function parseCustomShape(raw: unknown): CustomShape | null {
@@ -47,6 +47,8 @@ export function parseCustomShape(raw: unknown): CustomShape | null {
     points.push([mirror ? Math.max(0, x) : x, y])
   }
   if (points.length < minPoints(mirror)) return null
+  const details = parseDetails(raw.details)
+  if (details === null) return null
   return {
     id: raw.id,
     name: typeof raw.name === 'string' ? raw.name.slice(0, 60) : raw.id,
@@ -54,7 +56,28 @@ export function parseCustomShape(raw: unknown): CustomShape | null {
     mirror,
     cornerRadius: clampCornerRadius(typeof raw.cornerRadius === 'number' ? raw.cornerRadius : 0),
     source: SOURCES.find((s) => s === raw.source) ?? 'drawn',
+    ...(details.length > 0 ? { details } : {}),
   }
+}
+
+/** Optional detail lines: undefined gives []; malformed data, too many lines or too many points gives null. */
+export function parseDetails(raw: unknown): DetailLine[] | null {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw) || raw.length > MAX_DETAIL_LINES) return null
+  const lines: DetailLine[] = []
+  for (const l of raw) {
+    if (!Array.isArray(l) || l.length < 2 || l.length > MAX_DETAIL_POINTS) return null
+    const line: Vec2[] = []
+    for (const p of l) {
+      if (!Array.isArray(p) || p.length !== 2) return null
+      const [x, y] = p as unknown[]
+      if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return null
+      if (Math.abs(x) > MAX_COORD || Math.abs(y) > MAX_COORD) return null
+      line.push([x, y])
+    }
+    lines.push(line)
+  }
+  return lines
 }
 
 /** Serialize settings and custom shapes as pretty JSON for export. */

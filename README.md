@@ -9,7 +9,12 @@ A free, browser-only tool to design cookie cutters and clay cutters for 3D print
 - Shape presets: cat head, circle, heart, star, oval.
 - Your own shapes: import an SVG, draw with the 2D point editor, or copy a preset and edit it. Custom shapes are saved in your browser.
 - Corner rounding from 0 to 2 mm, for presets and custom shapes.
-- Batch export: a zip with one STL per size.
+- Press mold (stamp) mode: a block with a cavity in the shape, for pressing clay or dough. Block size, cavity depth, draft, clearance, grip notches and more are adjustable.
+- Pusher: an optional plate with a handle that fits in the cutter and pushes the clay out. Its clearance follows the cutter.
+- Detail lines: draw open lines (eyes, whiskers) in the 2D editor. They become thin ribs in the cutter, slots in the pusher and raised lines on the stamp.
+- Photo to shape: load an image, set the threshold, check the traced outline and use it as a shape.
+- Export as STL or 3MF. A cutter with a pusher gives a zip with two STLs, or one 3MF with both parts arranged side by side.
+- Batch export: a zip with one file per size, in the chosen mode and format.
 - Export and import your settings and custom shapes as a JSON file.
 - Constant wall thickness at every size: the outline is offset, not scaled, so a 25 mm and a 55 mm cutter both get the same wall.
 - Sliders and number fields for size (by width or height), wall, cutting edge, height, flange thickness and width, taper and clearance.
@@ -19,9 +24,9 @@ A free, browser-only tool to design cookie cutters and clay cutters for 3D print
 - Material notes for PLA, PETG, TPU or your own material.
 - Dutch and English interface.
 - Settings are saved in your browser (localStorage).
-- Binary STL export, named `<shape-name>_<width>mm.stl`.
+- Binary STL export, named `<shape-name>_<width>mm.stl` (with `_cutter`, `_pusher` or `_stamp` when there are several parts or a stamp).
 
-Print with the flange on the bed and the cutting edge up.
+Print with the flange on the bed and the cutting edge up. Cutter and stamp are printed mirrored by default ("Mirror for use" under Advanced), because you use them flipped over and the cookie then matches the design. The pusher is not mirrored.
 
 ## Custom shapes
 
@@ -38,11 +43,23 @@ Print with the flange on the bed and the cutting edge up.
 
 The editor works in the drawing's own units. The size slider sets the final width.
 
-**Batch export.** Type widths such as `25, 30, 35, 45, 55` in the Batch export section and download a zip with one STL per width, named `<shape-name>_<width>mm.stl`. Wall, flange and taper stay the same for every size.
+**Photo to shape.** Use "Import photo" in the Shape section, or drop an image on the page. A dialog shows the image with the selected area in orange and the traced outline next to it. Set the threshold (or press "Auto"), try "Invert" when the background was selected, and adjust blur, simplify and the target width. "Use transparency" is available for PNGs with a transparent background. "Use shape" adds it to My shapes, where you can refine it in the point editor. Everything stays in your browser.
+
+**Detail lines.** In the 2D editor choose "Detail lines" next to "Outline". Click to add points, press Enter or double-click to finish a line, Escape cancels. Click a line to select it and press Delete to remove it, drag its points to move them. Undo and redo cover lines too. Presets have no lines, make a copy first. Open the "Detail lines" section in the panel to set rib width, how far the ribs stop below the cutting edge (relative to the cutter height), wall overlap and end shape. Lines scale with the shape.
+
+**Stamp and pusher.** Switch to "Press mold (stamp)" at the top of the panel. Print the stamp with the flat side on the bed and the cavity up. The block grows by itself when the shape needs more margin (the panel shows the real block size). In cutter mode, tick "Include pusher": print the pusher with the plate on the bed and the handle up. With a pusher you can preview the cutter, the pusher or both.
+
+**Batch export.** Type widths such as `25, 30, 35, 45, 55` in the Batch export section and download a zip with one file per width, named `<shape-name>_<width>mm.stl` (or `.3mf`, `_stamp`, `_cutter` and `_pusher` depending on the mode and format). Wall, flange and taper stay the same for every size.
 
 **Settings file.** "Export settings" saves a JSON file with your settings and custom shapes. "Import" loads it again after asking for confirmation.
 
 ![Point editor](docs/editor.png)
+
+![Cutter with pusher](docs/pusher.png)
+
+![Stamp](docs/stamp.png)
+
+![Photo import](docs/photo.png)
 
 ## Quick start
 

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Vec2 } from '../geometry/types'
+import type { DetailLine, Vec2 } from '../geometry/types'
 import { useI18n } from '../i18n/I18nContext'
 import {
+  MAX_DETAIL_LINES,
+  MAX_DETAIL_POINTS,
   insertPointOnNearestEdge,
   isCustomShapeSimple,
   minPoints,
@@ -17,11 +19,17 @@ import { emptyHistory, pushHistory, redoHistory, undoHistory, type History } fro
 interface EditState {
   points: Vec2[]
   mirror: boolean
+  details: DetailLine[]
 }
+
+type Tool = 'outline' | 'details'
 
 type Drag =
   | { kind: 'point'; index: number; offset: Vec2; pushed: boolean }
+  | { kind: 'dpoint'; line: number; index: number; offset: Vec2; pushed: boolean }
   | { kind: 'pan'; startX: number; startY: number; view: View }
+  /** Detail tool background: a click adds a point, a drag pans. */
+  | { kind: 'bg'; startX: number; startY: number; view: View; world: Vec2; moved: boolean }
 
 interface Props {
   shape: CustomShape
@@ -37,6 +45,10 @@ export function PointEditor({ shape, onChange }: Props) {
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [view, setView] = useState<View>({ cx: 0, cy: 0, w: 60 })
   const [selected, setSelected] = useState<number | null>(null)
+  const [tool, setTool] = useState<Tool>('outline')
+  const [selLine, setSelLine] = useState<number | null>(null)
+  const [draft, setDraft] = useState<Vec2[] | null>(null)
+  const [cursor, setCursor] = useState<Vec2 | null>(null)
   const [snap, setSnap] = useState(true)
   const [history, setHistory] = useState<History<EditState>>(emptyHistory)
   const [message, setMessage] = useState<string | null>(null)
@@ -44,11 +56,15 @@ export function PointEditor({ shape, onChange }: Props) {
 
   const shapeRef = useRef(shape)
   shapeRef.current = shape
-  const state: EditState = { points: shape.points, mirror: shape.mirror }
+  const state: EditState = { points: shape.points, mirror: shape.mirror, details: shape.details ?? [] }
   const cur = useRef(state)
   cur.current = state
   const viewRef = useRef(view)
   viewRef.current = view
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const snapRef = useRef(snap)
+  snapRef.current = snap
 
   // Track the element size.
   useLayoutEffect(() => {
@@ -75,7 +91,8 @@ export function PointEditor({ shape, onChange }: Props) {
   const apply = useCallback(
     (next: EditState) => {
       cur.current = next
-      onChange({ ...shapeRef.current, ...next })
+      const { details, ...rest } = next
+      onChange({ ...shapeRef.current, ...rest, details: details.length > 0 ? details : undefined })
     },
     [onChange],
   )
@@ -96,6 +113,7 @@ export function PointEditor({ shape, onChange }: Props) {
     if (!r) return
     setHistory(r.history)
     setSelected(null)
+    setSelLine(null)
     apply(r.state)
   }, [history, apply])
   const redo = useCallback(() => {
@@ -103,6 +121,7 @@ export function PointEditor({ shape, onChange }: Props) {
     if (!r) return
     setHistory(r.history)
     setSelected(null)
+    setSelLine(null)
     apply(r.state)
   }, [history, apply])
 
@@ -114,7 +133,7 @@ export function PointEditor({ shape, onChange }: Props) {
         setMessage(t('editor.minPoints', { min: minPoints(mirror) }))
         return
       }
-      change({ points: next, mirror }, true)
+      change({ ...cur.current, points: next }, true)
       setSelected(null)
     },
     [change, t],
@@ -122,13 +141,56 @@ export function PointEditor({ shape, onChange }: Props) {
 
   const toggleMirror = () => {
     const { points, mirror } = cur.current
-    change(mirror ? { mirror: false, points: halfToFull(points) } : { mirror: true, points: fullToHalf(points) }, true)
+    change({ ...cur.current, ...(mirror ? { mirror: false, points: halfToFull(points) } : { mirror: true, points: fullToHalf(points) }) }, true)
     setSelected(null)
   }
 
+  // Detail lines.
+  const finishLine = useCallback(() => {
+    const d = draftRef.current
+    setDraft(null)
+    setCursor(null)
+    if (!d) return
+    // A double-click adds the same point twice: drop consecutive duplicates.
+    const pts = d.filter((p, i) => i === 0 || Math.hypot(p[0] - d[i - 1]![0], p[1] - d[i - 1]![1]) > 1e-6)
+    if (pts.length < 2) return
+    const details = [...cur.current.details, pts]
+    change({ ...cur.current, details }, true)
+    setSelLine(details.length - 1)
+  }, [change])
+  const deleteLine = useCallback(
+    (index: number) => {
+      const details = cur.current.details.filter((_, i) => i !== index)
+      change({ ...cur.current, details }, true)
+      setSelLine(null)
+    },
+    [change],
+  )
+  const addDraftPoint = (world: Vec2) => {
+    const d = draftRef.current
+    if (!d && cur.current.details.length >= MAX_DETAIL_LINES) {
+      setMessage(t('editor.tooManyLines', { max: MAX_DETAIL_LINES }))
+      return
+    }
+    if (d && d.length >= MAX_DETAIL_POINTS) {
+      setMessage(t('editor.tooManyPoints', { max: MAX_DETAIL_POINTS }))
+      return
+    }
+    setMessage(null)
+    setSelLine(null)
+    setDraft([...(d ?? []), snapRef.current ? snapPoint(world) : world])
+  }
+  const switchTool = (next: Tool) => {
+    if (next === tool) return
+    finishLine()
+    setSelected(null)
+    setSelLine(null)
+    setTool(next)
+  }
+
   // Keyboard: undo/redo anywhere, delete on the selected point. Ignored while typing in a field.
-  const actions = useRef({ undo, redo, removeAt, selected })
-  actions.current = { undo, redo, removeAt, selected }
+  const actions = useRef({ undo, redo, removeAt, selected, tool, selLine, finishLine, deleteLine })
+  actions.current = { undo, redo, removeAt, selected, tool, selLine, finishLine, deleteLine }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null
@@ -142,7 +204,17 @@ export function PointEditor({ shape, onChange }: Props) {
       } else if (mod && e.key.toLowerCase() === 'y') {
         e.preventDefault()
         a.redo()
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && a.selected !== null) {
+      } else if (a.tool === 'details' && draftRef.current && e.key === 'Enter' && el?.tagName !== 'BUTTON') {
+        e.preventDefault()
+        a.finishLine()
+      } else if (a.tool === 'details' && draftRef.current && e.key === 'Escape') {
+        e.preventDefault()
+        setDraft(null)
+        setCursor(null)
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && a.tool === 'details' && !draftRef.current && a.selLine !== null) {
+        e.preventDefault()
+        a.deleteLine(a.selLine)
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && a.tool === 'outline' && a.selected !== null) {
         e.preventDefault()
         a.removeAt(a.selected)
       }
@@ -186,6 +258,23 @@ export function PointEditor({ shape, onChange }: Props) {
     if (!world) return
     svgRef.current?.focus({ preventScroll: true })
     const { points, mirror } = cur.current
+    if (tool === 'details') {
+      const dp = target.closest('[data-dpoint]')
+      const dl = target.closest('[data-dline]')
+      if (!draftRef.current && dp) {
+        const [li, pi] = dp.getAttribute('data-dpoint')!.split(':').map(Number) as [number, number]
+        const p = cur.current.details[li]![pi]!
+        setSelLine(li)
+        drag.current = { kind: 'dpoint', line: li, index: pi, offset: [p[0] - world[0], p[1] - world[1]], pushed: false }
+      } else if (!draftRef.current && dl) {
+        setSelLine(Number(dl.getAttribute('data-dline')))
+        return
+      } else {
+        drag.current = { kind: 'bg', startX: e.clientX, startY: e.clientY, view: viewRef.current, world, moved: false }
+      }
+      svgRef.current?.setPointerCapture(e.pointerId)
+      return
+    }
     if (pointEl) {
       const index = Number(pointEl.getAttribute('data-point'))
       if (e.altKey) {
@@ -198,7 +287,7 @@ export function PointEditor({ shape, onChange }: Props) {
     } else if (edgeEl) {
       const at = snap ? snapPoint(world) : world
       const r = insertPointOnNearestEdge(points, at, mirror)
-      change({ points: r.points, mirror }, true)
+      change({ ...cur.current, points: r.points }, true)
       setSelected(r.index)
       drag.current = { kind: 'point', index: r.index, offset: [0, 0], pushed: true }
     } else {
@@ -210,8 +299,35 @@ export function PointEditor({ shape, onChange }: Props) {
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const d = drag.current
-    if (!d) return
-    if (d.kind === 'pan') {
+    if (!d) {
+      if (tool === 'details' && draftRef.current) {
+        const w = toWorld(e)
+        setCursor(w ? (snapRef.current ? snapPoint(w) : w) : null)
+      }
+      return
+    }
+    if (d.kind === 'bg') {
+      if (!d.moved && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 4) return
+      d.moved = true
+    }
+    if (d.kind === 'dpoint') {
+      const w = toWorld(e)
+      if (!w) return
+      let to: Vec2 = [w[0] + d.offset[0], w[1] + d.offset[1]]
+      if (snap) to = snapPoint(to)
+      const cs = cur.current
+      const old = cs.details[d.line]?.[d.index]
+      if (!old || (old[0] === to[0] && old[1] === to[1])) return
+      if (!d.pushed) {
+        d.pushed = true
+        const before = cs
+        setHistory((h) => pushHistory(h, before))
+        setMessage(null)
+      }
+      apply({ ...cs, details: cs.details.map((l, i) => (i === d.line ? l.map((p, j) => (j === d.index ? to : p)) : l)) })
+      return
+    }
+    if (d.kind === 'pan' || d.kind === 'bg') {
       const k = d.view.w / (svgRef.current?.clientWidth || 1)
       setView({ ...d.view, cx: d.view.cx - (e.clientX - d.startX) * k, cy: d.view.cy + (e.clientY - d.startY) * k })
       return
@@ -221,6 +337,7 @@ export function PointEditor({ shape, onChange }: Props) {
     let to: Vec2 = [world[0] + d.offset[0], world[1] + d.offset[1]]
     if (snap) to = snapPoint(to)
     const { points, mirror } = cur.current
+    if (d.kind !== 'point') return
     const next = movePoint(points, d.index, to, mirror)
     const old = points[d.index]!
     const now = next[d.index]!
@@ -231,11 +348,13 @@ export function PointEditor({ shape, onChange }: Props) {
       setHistory((h) => pushHistory(h, before))
       setMessage(null)
     }
-    apply({ points: next, mirror })
+    apply({ ...cur.current, points: next })
   }
 
   const endDrag = (e: React.PointerEvent<SVGSVGElement>) => {
+    const d = drag.current
     drag.current = null
+    if (d?.kind === 'bg' && !d.moved && e.type === 'pointerup') addDraftPoint(d.world)
     if (svgRef.current?.hasPointerCapture(e.pointerId)) svgRef.current.releasePointerCapture(e.pointerId)
   }
 
@@ -283,26 +402,70 @@ export function PointEditor({ shape, onChange }: Props) {
   const pr = 6.5 * mmPerPx
   const label = 10.5 * mmPerPx
   const selPoint = sel !== null ? shape.points[sel] : null
-  const selLabel = selPoint
-    ? t('editor.selected', { n: (sel ?? 0) + 1, x: fmt(selPoint[0], 2), y: fmt(selPoint[1], 2) })
-    : t('editor.none')
+  const details = shape.details ?? []
+  const detailsTool = tool === 'details'
+  const selD = selLine !== null && selLine < details.length ? selLine : null
+  const selLabel = detailsTool
+    ? draft
+      ? t('editor.drawing', { points: draft.length })
+      : selD !== null
+        ? t('editor.lineSelected', { n: selD + 1, points: details[selD]!.length })
+        : t('editor.noLine')
+    : selPoint
+      ? t('editor.selected', { n: (sel ?? 0) + 1, x: fmt(selPoint[0], 2), y: fmt(selPoint[1], 2) })
+      : t('editor.none')
 
   return (
     <div className="editor">
       <div className="editor-toolbar">
+        <div className="segmented" role="radiogroup" aria-label={t('editor.modeOutline')}>
+          {(['outline', 'details'] as Tool[]).map((m) => (
+            <button key={m} type="button" role="radio" aria-checked={tool === m} className={tool === m ? 'active' : ''} onClick={() => switchTool(m)}>
+              {t(m === 'outline' ? 'editor.modeOutline' : 'editor.modeDetails')}
+            </button>
+          ))}
+        </div>
         <button type="button" onClick={undo} disabled={history.past.length === 0}>
           {t('editor.undo')}
         </button>
         <button type="button" onClick={redo} disabled={history.future.length === 0}>
           {t('editor.redo')}
         </button>
-        <button type="button" onClick={() => sel !== null && removeAt(sel)} disabled={sel === null}>
-          {t('editor.remove')}
-        </button>
-        <label className="check" title={t('editor.mirrorTitle')}>
-          <input type="checkbox" checked={shape.mirror} onChange={toggleMirror} />
-          {t('editor.mirror')}
-        </label>
+        {!detailsTool && (
+          <>
+            <button type="button" onClick={() => sel !== null && removeAt(sel)} disabled={sel === null}>
+              {t('editor.remove')}
+            </button>
+            <label className="check" title={t('editor.mirrorTitle')}>
+              <input type="checkbox" checked={shape.mirror} onChange={toggleMirror} />
+              {t('editor.mirror')}
+            </label>
+          </>
+        )}
+        {detailsTool && (
+          <>
+            {draft ? (
+              <>
+                <button type="button" onClick={finishLine} disabled={draft.length < 2}>
+                  {t('editor.finishLine')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft(null)
+                    setCursor(null)
+                  }}
+                >
+                  {t('editor.cancelLine')}
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={() => selD !== null && deleteLine(selD)} disabled={selD === null}>
+                {t('editor.deleteLine')}
+              </button>
+            )}
+          </>
+        )}
         <label className="check">
           <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} />
           {t('editor.snap')}
@@ -322,8 +485,9 @@ export function PointEditor({ shape, onChange }: Props) {
       <div className="editor-canvas">
         <svg
           ref={svgRef}
-          className="editor-svg"
+          className={`editor-svg${detailsTool ? ' tool-details' : ''}`}
           tabIndex={0}
+          onDoubleClick={() => detailsTool && finishLine()}
           viewBox={`${x0} ${-y1} ${view.w} ${viewH}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -339,7 +503,28 @@ export function PointEditor({ shape, onChange }: Props) {
             {shape.mirror && <path d={pathOf(outline, true)} className="ed-ghost" />}
             <path d={editPath} className={`ed-line${simple ? '' : ' ed-bad'}`} />
             <path d={editPath} className="ed-hit" data-edge="" />
-            {shape.points.map((p, i) => (
+            {details.map((l, i) => (
+              <path key={`dl${i}`} d={pathOf(l, false)} className={`ed-detail${i === selD ? ' ed-detail-sel' : ''}`} />
+            ))}
+            {detailsTool &&
+              details.map((l, i) => (
+                <path key={`dh${i}`} d={pathOf(l, false)} className="ed-hit ed-hit-detail" data-dline={i} />
+              ))}
+            {detailsTool &&
+              details.map((l, i) =>
+                l.map((p, j) => (
+                  <circle key={`dp${i}-${j}`} data-dpoint={`${i}:${j}`} cx={p[0]} cy={p[1]} r={(i === selD ? 1 : 0.8) * pr} className={`ed-point ed-dpoint${i === selD ? ' ed-point-sel' : ''}`} />
+                )),
+              )}
+            {draft && (
+              <>
+                <path d={pathOf(cursor ? [...draft, cursor] : draft, false)} className="ed-detail ed-detail-draft" />
+                {draft.map((p, j) => (
+                  <circle key={`dd${j}`} cx={p[0]} cy={p[1]} r={pr * 0.8} className="ed-point ed-dpoint ed-point-sel" pointerEvents="none" />
+                ))}
+              </>
+            )}
+            {!detailsTool && shape.points.map((p, i) => (
               <circle
                 key={i}
                 data-point={i}
@@ -369,9 +554,11 @@ export function PointEditor({ shape, onChange }: Props) {
 
       <div className="editor-status">
         <span>{selLabel}</span>
-        <span className="muted">{t('editor.hint')}</span>
+        <span className="muted">{t(detailsTool ? 'editor.hintDetails' : 'editor.hint')}</span>
         <span className="muted">
-          {t('editor.status', { points: shape.points.length, w: fmt(bbox.w, 1), h: fmt(bbox.h, 1) })}
+          {detailsTool
+            ? t('editor.statusDetails', { lines: details.length })
+            : t('editor.status', { points: shape.points.length, w: fmt(bbox.w, 1), h: fmt(bbox.h, 1) })}
         </span>
       </div>
     </div>

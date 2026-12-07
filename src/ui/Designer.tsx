@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { meshToBinarySTL } from '../export/stl'
+import { exportDownload } from '../export/files'
 import { boundingBox } from '../geometry/outline'
 import { LANGUAGES, type DictKey, type Lang } from '../i18n/dictionaries'
 import { useI18n } from '../i18n/I18nContext'
@@ -15,12 +15,13 @@ import { getPreset, SHAPE_PRESETS } from '../shapes/presets'
 import { MAX_CUSTOM_SHAPES, type Project } from '../shapes/projectFile'
 import { importSvgToWidth } from '../shapes/svgImport'
 import { ControlPanel } from './ControlPanel'
-import { downloadBlob, stlFileName } from './download'
+import { downloadBlob } from './download'
+import { PhotoImport } from './PhotoImport'
 import { PointEditor } from './PointEditor'
-import { PARAM_LIMITS, resolvePrinter, type Settings } from './settings'
+import { PARAM_LIMITS, resolvePrinter, type ExportFormat, type Settings } from './settings'
 import type { ShapeActions } from './ShapeSection'
-import { useCutter } from './useCutter'
-import { Viewer } from './Viewer'
+import { useModel } from './useModel'
+import { Viewer, type ViewerPart } from './Viewer'
 import { WarningsPanel } from './WarningsPanel'
 
 export type StageView = 'preview' | 'edit'
@@ -49,8 +50,9 @@ export function Designer({ settings, onChange, onResetAll, customShapes, setCust
   const [svgWidth, setSvgWidth] = useState(40)
   const [svgTolerance, setSvgTolerance] = useState(0.05)
   const [dragging, setDragging] = useState(false)
+  const [photoFile, setPhotoFile] = useState<File | null>(null)
 
-  const result = useCutter(settings, customShapes)
+  const result = useModel(settings, customShapes)
   const printer = resolvePrinter(settings)
   const source = findSource(settings.shapeId, customShapes)
   const custom = isCustomShape(source) ? source : null
@@ -93,7 +95,7 @@ export function Designer({ settings, onChange, onResetAll, customShapes, setCust
 
   const duplicate = (id: string) => {
     const s = customShapes.find((c) => c.id === id)
-    if (s) addShape({ ...s, id: newShapeId(), name: `${s.name} ${t('shape.copySuffix')}`.slice(0, 60), points: s.points.map((p) => [p[0], p[1]]) })
+    if (s) addShape({ ...s, id: newShapeId(), name: `${s.name} ${t('shape.copySuffix')}`.slice(0, 60), points: s.points.map((p) => [p[0], p[1]]), details: s.details?.map((l) => l.map((p) => [p[0], p[1]] as const)) })
   }
 
   const remove = (id: string) => {
@@ -124,6 +126,12 @@ export function Designer({ settings, onChange, onResetAll, customShapes, setCust
     addShape(customShapeFromOutline(r.polygon, { id: newShapeId(), name, source: 'svg' }), svgWidth)
   }
 
+  /** Drop or choose: SVG goes to the SVG import, other images open the photo dialog. */
+  const importAnyFile = (file: File) => {
+    if (file.type.startsWith('image/') && file.type !== 'image/svg+xml' && !/\.svg$/i.test(file.name)) setPhotoFile(file)
+    else void importSvgFile(file)
+  }
+
   const shapeActions: ShapeActions = {
     customShapes,
     onSelect: select,
@@ -136,6 +144,7 @@ export function Designer({ settings, onChange, onResetAll, customShapes, setCust
     onDuplicate: duplicate,
     onDelete: remove,
     onImportFile: (f) => void importSvgFile(f),
+    onImportPhoto: importAnyFile,
     svgWidth,
     svgTolerance,
     onSvgOptions: (o) => {
@@ -146,10 +155,29 @@ export function Designer({ settings, onChange, onResetAll, customShapes, setCust
     onDismissNotice: () => setNotice(null),
   }
 
-  const exportStl = () => {
-    if (!result.mesh) return
-    downloadBlob(meshToBinarySTL(result.mesh), stlFileName(shapeName, result.width), 'model/stl')
+  const format: ExportFormat = settings.exportFormat
+  const exportLabel = format === '3mf' ? t('export.3mf') : result.parts.length > 1 ? t('export.stlZip') : t('export.stl')
+  const exportCurrent = async () => {
+    if (result.parts.length === 0) return
+    try {
+      const file = await exportDownload(result.parts, shapeName, result.width, format)
+      downloadBlob(file.blob, file.fileName, file.mime)
+    } catch (e) {
+      setNotice(t('export.error', { details: e instanceof Error ? e.message : String(e) }))
+    }
   }
+
+  // The preview shows the parts of the current mode; with a pusher you can pick which one.
+  const showPart = (kind: string) => settings.mode === 'stamp' || settings.partView === 'both' || settings.partView === kind
+  const viewerParts: ViewerPart[] = result.parts
+    .filter((p) => showPart(p.kind))
+    .map((p) => ({ id: p.kind, mesh: p.mesh, color: p.kind === 'pusher' ? '#6fa8d6' : '#e9a46a' }))
+  const notes = viewerParts.map((p) => {
+    const base = t(p.id === 'stamp' ? 'viewer.printNoteStamp' : p.id === 'pusher' ? 'viewer.printNotePusher' : 'viewer.printNote')
+    return settings.mirrorForUse && p.id !== 'pusher' ? `${base} ${t('viewer.mirrored')}` : base
+  })
+  // Derived from the built parts (not the settings) so the camera frames the new bounds, not the stale ones.
+  const frameKey = `${settings.shapeId}|${viewerParts.map((p) => p.id).join('+')}`
 
   const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files')
 
@@ -169,7 +197,7 @@ export function Designer({ settings, onChange, onResetAll, customShapes, setCust
         e.preventDefault()
         setDragging(false)
         const file = e.dataTransfer.files[0]
-        if (file) void importSvgFile(file)
+        if (file) importAnyFile(file)
       }}
     >
       <header className="topbar">
@@ -182,8 +210,12 @@ export function Designer({ settings, onChange, onResetAll, customShapes, setCust
               </option>
             ))}
           </select>
-          <button type="button" className="primary" onClick={exportStl} disabled={!result.mesh}>
-            {t('export.button')}
+          <select aria-label={t('export.format')} value={format} onChange={(e) => onChange({ exportFormat: e.target.value as ExportFormat })}>
+            <option value="stl">STL</option>
+            <option value="3mf">3MF</option>
+          </select>
+          <button type="button" className="primary" onClick={() => void exportCurrent()} disabled={result.parts.length === 0}>
+            {exportLabel}
           </button>
         </div>
       </header>
@@ -201,10 +233,12 @@ export function Designer({ settings, onChange, onResetAll, customShapes, setCust
           <div className="stage-body">
             {view === 'preview' ? (
               <Viewer
-                mesh={result.mesh}
+                parts={viewerParts}
+                notes={notes}
+                tilt={settings.mode === 'stamp' ? 1.7 : 0.85}
                 bedX={printer.bedX}
                 bedY={printer.bedY}
-                frameKey={settings.shapeId}
+                frameKey={frameKey}
                 error={result.error ?? result.shapeProblem}
                 errorText={result.shapeProblem === 'selfIntersect' ? t('viewer.selfIntersect') : undefined}
               />
@@ -236,10 +270,23 @@ export function Designer({ settings, onChange, onResetAll, customShapes, setCust
             shapeProblem={result.shapeProblem !== null}
             customShapes={customShapes}
             onImportProject={onImportProject}
+            stamp={result.stamp}
+            lineCount={result.lineCount}
           />
         </aside>
       </main>
       {dragging && <div className="drop-overlay">{t('svg.drop')}</div>}
+      {photoFile && (
+        <PhotoImport
+          file={photoFile}
+          initialWidth={svgWidth}
+          onClose={() => setPhotoFile(null)}
+          onUse={(shape, width) => {
+            addShape(shape, width)
+            setPhotoFile(null)
+          }}
+        />
+      )}
     </div>
   )
 }

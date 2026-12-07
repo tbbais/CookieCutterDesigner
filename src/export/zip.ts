@@ -2,7 +2,7 @@ import JSZip from 'jszip'
 
 export interface ZipEntry {
   name: string
-  data: ArrayBuffer | string
+  data: ArrayBuffer | Uint8Array | string
 }
 
 /** Pack several files into one zip. */

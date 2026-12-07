@@ -95,6 +95,10 @@ describe('project file', () => {
     expect(code(b)).toBe('tooManyShapes')
   })
 
+  it('parseCustomShape accepts the photo source', () => {
+    expect(parseCustomShape({ id: 'p', points: [[0, 0], [1, 0], [0, 1]], source: 'photo' })?.source).toBe('photo')
+  })
+
   it('parseCustomShape clamps radius and unknown source, and ignores prototype pollution keys', () => {
     const s = parseCustomShape({ id: 'x', points: [[0, 0], [1, 0], [0, 1]], cornerRadius: 99, source: 'evil', __proto__: { x: 1 } })
     expect(s).toMatchObject({ cornerRadius: 2, source: 'drawn', mirror: false, name: 'x' })

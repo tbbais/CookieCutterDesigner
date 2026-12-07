@@ -1,26 +1,25 @@
 import { useMemo, useState } from 'react'
-import { BATCH_SIZE_LIMITS, buildBatchZip, parseSizeList, slugifyName } from '../export/batch'
-import type { CutterParams, OffsetOptions } from '../geometry/types'
+import { BATCH_SIZE_LIMITS, parseSizeList, slugifyName } from '../export/batch'
+import { buildBatchExportZip } from '../export/files'
 import { useI18n } from '../i18n/I18nContext'
 import type { DictKey } from '../i18n/dictionaries'
-import { resolveOutline } from '../shapes/customShape'
 import type { CustomShape } from '../shapes/customShape'
 import type { ShapePreset } from '../shapes/presets'
 import { downloadBlob } from './download'
+import { buildParts, prepareShape } from './model'
 import { Section } from './Section'
+import type { Settings } from './settings'
 
 interface Props {
   source: ShapePreset | CustomShape
   /** Used for the file names (the preset id or the custom shape name). */
   name: string
-  params: CutterParams
-  offset: OffsetOptions
-  /** Corner radius for presets; custom shapes use their own. */
-  presetCornerRadius: number
+  /** Mode, format and all part settings come from here. */
+  settings: Settings
   disabled: boolean
 }
 
-export function BatchSection({ source, name, params, offset, presetCornerRadius, disabled }: Props) {
+export function BatchSection({ source, name, settings, disabled }: Props) {
   const { t, fmt } = useI18n()
   const [text, setText] = useState('25, 30, 35, 45, 55')
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
@@ -32,13 +31,11 @@ export function BatchSection({ source, name, params, offset, presetCornerRadius,
     setError(null)
     setProgress({ done: 0, total: parsed.sizes.length })
     try {
-      const radius = 'points' in source ? undefined : presetCornerRadius
-      const blob = await buildBatchZip(
-        (w) => resolveOutline(source, { width: w }, radius),
+      const blob = await buildBatchExportZip(
         parsed.sizes,
-        params,
         name,
-        { offset, onProgress: (done, total) => setProgress({ done, total }) },
+        (w) => buildParts(prepareShape(source, { width: w }, settings.cornerRadius), settings).parts,
+        { format: settings.exportFormat, onProgress: (done, total) => setProgress({ done, total }) },
       )
       downloadBlob(blob, `${slugifyName(name)}_sizes.zip`, 'application/zip')
     } catch (e) {

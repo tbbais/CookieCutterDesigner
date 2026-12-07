@@ -5,12 +5,23 @@ import { Vector3 } from 'three'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import type { Mesh } from '../geometry/types'
 import { useI18n } from '../i18n/I18nContext'
+import { layoutParts } from './layout'
 import { meshBounds, meshToGeometry, type MeshBounds } from './meshGeometry'
 
+export interface ViewerPart {
+  id: string
+  mesh: Mesh
+  color: string
+}
+
 interface Props {
-  mesh: Mesh | null
+  parts: ViewerPart[]
+  /** Short print notes, one line each (the height is appended by the viewer per part). */
+  notes: string[]
   bedX: number
   bedY: number
+  /** Camera elevation: higher looks more from above (flat parts such as the stamp read better from above). */
+  tilt?: number
   /** Changing this re-frames the camera. */
   frameKey: string
   error: string | null
@@ -31,7 +42,7 @@ function useDarkMode(): boolean {
 }
 
 /** Moves the camera to look at the model whenever frameKey changes. */
-function CameraFramer({ bounds, frameKey }: { bounds: MeshBounds | null; frameKey: string }) {
+function CameraFramer({ bounds, frameKey, tilt }: { bounds: MeshBounds | null; frameKey: string; tilt: number }) {
   const camera = useThree((s) => s.camera)
   const controls = useThree((s) => s.controls) as OrbitControlsImpl | null
   const boundsRef = useRef(bounds)
@@ -42,21 +53,25 @@ function CameraFramer({ bounds, frameKey }: { bounds: MeshBounds | null; frameKe
     const b = boundsRef.current
     if (!b || !controls) return
     const center = new Vector3((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, b.maxZ / 2)
-    const size = Math.max(b.maxX - b.minX, b.maxY - b.minY, b.maxZ)
-    const dir = new Vector3(0.45, -1, 0.85).normalize()
-    camera.position.copy(center).addScaledVector(dir, size * 2.9)
+    const w = b.maxX - b.minX
+    const d = b.maxY - b.minY
+    const size = Math.max(w, d, b.maxZ)
+    // Wide footprints (parts side by side) are framed on their width, which is closer than the diagonal-based default.
+    const wide = w / Math.max(d, 1) > 1.5 ? 0.75 : 1
+    const dir = new Vector3(0.45, -1, tilt).normalize()
+    camera.position.copy(center).addScaledVector(dir, size * 2.9 * wide)
     controls.target.copy(center)
     controls.update()
-  }, [frameKey, controls, camera, hasModel])
+  }, [frameKey, controls, camera, hasModel, tilt])
   return null
 }
 
-function CutterModel({ mesh }: { mesh: Mesh }) {
+function PartModel({ mesh, color, offset }: { mesh: Mesh; color: string; offset: [number, number] }) {
   const geometry = useMemo(() => meshToGeometry(mesh), [mesh])
   useEffect(() => () => geometry.dispose(), [geometry])
   return (
-    <mesh geometry={geometry}>
-      <meshStandardMaterial color="#e9a46a" roughness={0.55} metalness={0.05} flatShading />
+    <mesh geometry={geometry} position={[offset[0], offset[1], 0]} name="part" castShadow receiveShadow>
+      <meshStandardMaterial color={color} roughness={0.55} metalness={0.05} flatShading />
     </mesh>
   )
 }
@@ -96,10 +111,12 @@ function DimensionLines({ b, dark }: { b: MeshBounds; dark: boolean }) {
   )
 }
 
-export function Viewer({ mesh, bedX, bedY, frameKey, error, errorText }: Props) {
+export function Viewer({ parts, notes, tilt = 0.85, bedX, bedY, frameKey, error, errorText }: Props) {
   const { t, fmt } = useI18n()
   const dark = useDarkMode()
-  const bounds = useMemo(() => (mesh ? meshBounds(mesh) : null), [mesh])
+  // Parts sit side by side, the whole footprint centered on the bed. Dimension lines follow the footprint.
+  const layout = useMemo(() => (parts.length > 0 ? layoutParts(parts.map((p) => meshBounds(p.mesh))) : null), [parts])
+  const bounds = layout?.total ?? null
   const fade = Math.max(bedX, bedY) * 1.2
   const widthLabel = useRef<HTMLDivElement>(null)
   const depthLabel = useRef<HTMLDivElement>(null)
@@ -116,10 +133,23 @@ export function Viewer({ mesh, bedX, bedY, frameKey, error, errorText }: Props) 
 
   return (
     <div className="viewer">
-      <Canvas camera={{ up: [0, 0, 1], position: [60, -90, 80], fov: 35, near: 1, far: 3000 }} dpr={[1, 2]}>
-        <hemisphereLight args={[dark ? '#8aa0c8' : '#ffffff', dark ? '#202028' : '#b8b0a8', 1.1]} />
-        <directionalLight position={[60, -80, 120]} intensity={2.2} />
-        <directionalLight position={[-80, 60, 40]} intensity={0.8} />
+      <Canvas shadows="percentage" camera={{ up: [0, 0, 1], position: [60, -90, 80], fov: 35, near: 1, far: 3000 }} dpr={[1, 2]}>
+        <hemisphereLight args={[dark ? '#8aa0c8' : '#ffffff', dark ? '#202028' : '#a8a098', 0.8]} />
+        <directionalLight
+          position={[70, -50, 55]}
+          intensity={2.4}
+          castShadow
+          shadow-mapSize={[2048, 2048]}
+          shadow-camera-left={-90}
+          shadow-camera-right={90}
+          shadow-camera-top={90}
+          shadow-camera-bottom={-90}
+          shadow-camera-near={10}
+          shadow-camera-far={400}
+          shadow-bias={-0.0004}
+          shadow-normalBias={0.05}
+        />
+        <directionalLight position={[-80, 60, 40]} intensity={0.6} />
 
         <Grid
           args={[bedX, bedY]}
@@ -147,15 +177,17 @@ export function Viewer({ mesh, bedX, bedY, frameKey, error, errorText }: Props) 
           lineWidth={1}
         />
 
-        {mesh && bounds && (
+        {layout && bounds && (
           <>
-            <CutterModel mesh={mesh} />
+            {parts.map((p, i) => (
+              <PartModel key={p.id} mesh={p.mesh} color={p.color} offset={layout.offsets[i]!} />
+            ))}
             <DimensionLines b={bounds} dark={dark} />
             <LabelProjector targets={targets} />
           </>
         )}
         <OrbitControls makeDefault enableDamping dampingFactor={0.1} maxPolarAngle={Math.PI * 0.495} />
-        <CameraFramer bounds={bounds} frameKey={frameKey} />
+        <CameraFramer bounds={bounds} frameKey={frameKey} tilt={tilt} />
       </Canvas>
       {bounds && (
         <>
@@ -168,8 +200,10 @@ export function Viewer({ mesh, bedX, bedY, frameKey, error, errorText }: Props) 
         </>
       )}
       <div className="viewer-note">
-        {t('viewer.printNote')}
-        {bounds && ` ${t('viewer.height')} ${fmt(bounds.maxZ, 1)} mm.`}
+        {notes.map((n, i) => (
+          <div key={i}>{n}</div>
+        ))}
+        {bounds && <div>{`${t('viewer.height')} ${fmt(bounds.maxZ, 1)} mm.`}</div>}
       </div>
       {error && <div className="viewer-error">{errorText ?? t('viewer.error')}</div>}
     </div>

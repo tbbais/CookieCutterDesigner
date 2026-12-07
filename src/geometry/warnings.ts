@@ -122,3 +122,24 @@ export function getWarnings(
 function round3(v: number): number {
   return Math.round(v * 1000) / 1000
 }
+
+/**
+ * Warnings of the stamp, pusher and detail rib modes. Kept in a separate union so existing exhaustive
+ * switches over `Warning` keep compiling; the UI handles `AnyWarning`.
+ */
+export type ModeWarning =
+  | { code: 'stampBlockGrown'; requestedWidth: number; requestedDepth: number; blockWidth: number; blockDepth: number }
+  | { code: 'cavityTooShallow'; depth: number; minDepth: number }
+  | { code: 'stampFloorThin'; floor: number; minFloor: number }
+  | { code: 'stampNotchThin'; wall: number; minWall: number }
+  | { code: 'stampExceedsBed'; blockWidth: number; blockDepth: number; bedX: number; bedY: number }
+  | { code: 'pusherHandleShrunk'; requested: number; actual: number }
+  | { code: 'pusherTooSmall'; inscribedDiameter: number; minDiameter: number }
+  | { code: 'pusherSplit'; pieces: number }
+  | { code: 'pusherThin'; width: number; threshold: number }
+  | { code: 'ribTooThin'; ribWidth: number; minWidth: number }
+  | { code: 'ribTooTall'; ribHeight: number; maxHeight: number }
+  | { code: 'combinedExceedsBed'; footprintX: number; footprintY: number; bedX: number; bedY: number }
+  | { code: 'ribsOutside'; outside: number; total: number }
+
+export type AnyWarning = Warning | ModeWarning

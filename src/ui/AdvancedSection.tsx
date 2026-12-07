@@ -15,6 +15,11 @@ export function AdvancedSection({ settings, onChange }: Props) {
   const setOffset = (patch: Partial<typeof offset>) => onChange({ offset: { ...offset, ...patch } })
   return (
     <Section title={t('advanced.title')} collapsible>
+      <label className="check">
+        <input type="checkbox" checked={settings.mirrorForUse} onChange={(e) => onChange({ mirrorForUse: e.target.checked })} />
+        {t('adv.mirrorForUse')}
+      </label>
+      <p className="muted">{t('adv.mirrorForUseHint')}</p>
       <h3>{t('advanced.thresholds')}</h3>
       <NumberField slider={false} unit="x" label={t('adv.minWallLines')} value={thresholds.minWallLines} {...A.minWallLines} onChange={(v) => setThreshold({ minWallLines: v })} />
       <NumberField slider={false} label={t('adv.minFeatureWidth')} value={thresholds.minFeatureWidth} {...A.minFeatureWidth} onChange={(v) => setThreshold({ minFeatureWidth: v })} />

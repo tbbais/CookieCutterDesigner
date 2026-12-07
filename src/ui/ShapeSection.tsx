@@ -15,6 +15,8 @@ export interface ShapeActions {
   onDuplicate: (id: string) => void
   onDelete: (id: string) => void
   onImportFile: (file: File) => void
+  /** An image file (not SVG) to trace into a shape. */
+  onImportPhoto: (file: File) => void
   svgWidth: number
   svgTolerance: number
   onSvgOptions: (o: { width?: number; tolerance?: number }) => void
@@ -30,6 +32,7 @@ export const SVG_LIMITS = {
 export function ShapeSection({ shapeId, actions: a }: { shapeId: string; actions: ShapeActions }) {
   const { t } = useI18n()
   const fileInput = useRef<HTMLInputElement>(null)
+  const photoInput = useRef<HTMLInputElement>(null)
   const current = a.customShapes.find((s) => s.id === shapeId)
 
   return (
@@ -108,6 +111,24 @@ export function ShapeSection({ shapeId, actions: a }: { shapeId: string; actions
           onChange={(e) => {
             const file = e.target.files?.[0]
             if (file) a.onImportFile(file)
+            e.target.value = ''
+          }}
+        />
+      </div>
+
+      <div className="row">
+        <button type="button" onClick={() => photoInput.current?.click()}>
+          {t('photo.title')}
+        </button>
+        <input
+          ref={photoInput}
+          type="file"
+          accept="image/*"
+          hidden
+          aria-label={t('photo.choose')}
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            if (file) a.onImportPhoto(file)
             e.target.value = ''
           }}
         />
