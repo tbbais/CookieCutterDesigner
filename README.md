@@ -37,7 +37,7 @@ Print with the flange on the bed and the cutting edge up. Cutter and stamp are p
 - Drag a point to move it. Click a line to add a point.
 - Remove a point with right-click, Alt-click, the Delete key or the "Remove point" button.
 - "Mirror" draws only the right half and mirrors it around the y-axis (dashed line). Turning it off turns the mirrored outline into normal points.
-- "Snap" locks points to a 0.5 mm grid. Scroll to zoom, drag the background to pan, "Fit" shows everything.
+- "Snap" locks points to a 0.5 mm grid. Scroll or pinch (touch or trackpad) to zoom, drag the background or use two fingers to pan, "Fit" shows everything.
 - Undo and redo with Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z.
 - If the outline crosses itself you get a warning and no 3D model until it is fixed.
 

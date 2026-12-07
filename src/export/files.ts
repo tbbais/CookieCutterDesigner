@@ -1,8 +1,10 @@
 import type { Mesh } from '../geometry/types'
 import { formatWidth, slugifyName } from './batch'
 import { meshToBinarySTL } from './stl'
-import { meshesTo3MFBytes } from './threeMf'
-import { zipFiles, type ZipEntry } from './zip'
+import type { ZipEntry } from './zip'
+
+// jszip and the 3MF writer are loaded at export time so they stay out of the initial bundle.
+const zipFiles = async (files: ZipEntry[]) => (await import('./zip')).zipFiles(files)
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
@@ -27,6 +29,7 @@ export function exportFileName(name: string, width: number, ext: string, suffix?
 export async function exportFiles(parts: readonly ExportPart[], name: string, width: number, format: ExportFormat): Promise<ZipEntry[]> {
   const lone = parts.length === 1 ? parts[0]! : null
   if (format === '3mf') {
+    const { meshesTo3MFBytes } = await import('./threeMf')
     const bytes = await meshesTo3MFBytes(parts.map((p) => ({ name: p.kind, mesh: p.mesh })))
     return [{ name: exportFileName(name, width, '3mf', lone && lone.kind !== 'cutter' ? lone.kind : undefined), data: bytes }]
   }

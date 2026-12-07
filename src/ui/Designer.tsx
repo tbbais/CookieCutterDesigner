@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { Suspense, lazy, useCallback, useState } from 'react'
 import { exportDownload } from '../export/files'
 import { boundingBox } from '../geometry/outline'
 import { LANGUAGES, type DictKey, type Lang } from '../i18n/dictionaries'
@@ -16,12 +16,11 @@ import { MAX_CUSTOM_SHAPES, type Project } from '../shapes/projectFile'
 import { importSvgToWidth } from '../shapes/svgImport'
 import { ControlPanel } from './ControlPanel'
 import { downloadBlob } from './download'
-import { PhotoImport } from './PhotoImport'
 import { PointEditor } from './PointEditor'
 import { PARAM_LIMITS, resolvePrinter, type ExportFormat, type Settings } from './settings'
 import type { ShapeActions } from './ShapeSection'
 import { useModel } from './useModel'
-import { Viewer, type ViewerPart } from './Viewer'
+import type { ViewerPart } from './Viewer'
 import { WarningsPanel } from './WarningsPanel'
 
 export type StageView = 'preview' | 'edit'
@@ -42,6 +41,9 @@ function defaultWidthOf(shape: CustomShape): number {
   const { min, max } = PARAM_LIMITS.size
   return Math.min(max, Math.max(min, Math.round(w * 2) / 2))
 }
+
+const Viewer = lazy(() => import('./Viewer').then((m) => ({ default: m.Viewer })))
+const PhotoImport = lazy(() => import('./PhotoImport').then((m) => ({ default: m.PhotoImport })))
 
 export function Designer({ settings, onChange, onResetAll, customShapes, setCustomShapes, onImportProject, initialView = 'preview' }: Props) {
   const { t } = useI18n()
@@ -232,6 +234,7 @@ export function Designer({ settings, onChange, onResetAll, customShapes, setCust
           </div>
           <div className="stage-body">
             {view === 'preview' ? (
+              <Suspense fallback={<div className="stage-empty" aria-busy="true" />}>
               <Viewer
                 parts={viewerParts}
                 notes={notes}
@@ -242,6 +245,7 @@ export function Designer({ settings, onChange, onResetAll, customShapes, setCust
                 error={result.error ?? result.shapeProblem}
                 errorText={result.shapeProblem === 'selfIntersect' ? t('viewer.selfIntersect') : undefined}
               />
+              </Suspense>
             ) : custom ? (
               <PointEditor key={custom.id} shape={custom} onChange={updateShape} />
             ) : (
@@ -277,6 +281,7 @@ export function Designer({ settings, onChange, onResetAll, customShapes, setCust
       </main>
       {dragging && <div className="drop-overlay">{t('svg.drop')}</div>}
       {photoFile && (
+        <Suspense fallback={null}>
         <PhotoImport
           file={photoFile}
           initialWidth={svgWidth}
@@ -286,6 +291,7 @@ export function Designer({ settings, onChange, onResetAll, customShapes, setCust
             setPhotoFile(null)
           }}
         />
+        </Suspense>
       )}
     </div>
   )

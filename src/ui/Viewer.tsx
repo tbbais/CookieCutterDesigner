@@ -6,7 +6,8 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import type { Mesh } from '../geometry/types'
 import { useI18n } from '../i18n/I18nContext'
 import { layoutParts } from './layout'
-import { meshBounds, meshToGeometry, type MeshBounds } from './meshGeometry'
+import { meshBounds, type MeshBounds } from './meshGeometry'
+import { meshToGeometry } from './meshToGeometry'
 
 export interface ViewerPart {
   id: string

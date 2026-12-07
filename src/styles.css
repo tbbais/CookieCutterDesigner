@@ -197,3 +197,4 @@ progress { accent-color: var(--accent); width: 110px; }
 .photo-outline svg { width: 100%; height: 100%; display: block; }
 .photo-controls { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 @media (max-width: 700px) { .photo-body { grid-template-columns: 1fr; } }
+.modal-small { width: min(380px, 100%); }

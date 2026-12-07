@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { initGeometry } from './geometry/offset'
 import { I18nContext, createI18n } from './i18n/I18nContext'
+import { ResetDialog } from './ui/ResetDialog'
 import { Designer, type StageView } from './ui/Designer'
 import { type CustomShape } from './shapes/customShape'
 import { loadCustomShapes, saveCustomShapes, type Project } from './shapes/projectFile'
@@ -37,9 +38,14 @@ export default function App() {
   }, [settings.lang, i18n])
 
   const patch = useCallback((p: Partial<Settings>) => setSettings((s) => ({ ...s, ...p })), [])
-  const resetAll = useCallback(() => {
-    if (window.confirm(i18n.t('confirm.resetAll'))) setSettings((s) => defaultSettings(s.lang))
-  }, [i18n])
+  const [resetOpen, setResetOpen] = useState(false)
+  const openReset = useCallback(() => setResetOpen(true), [])
+  const doReset = useCallback((deleteShapes: boolean) => {
+    // Shapes are persisted from state, so clearing the state clears localStorage too.
+    if (deleteShapes) setCustomShapes([])
+    setSettings((s) => defaultSettings(s.lang))
+    setResetOpen(false)
+  }, [])
 
   const importProject = useCallback((project: Project) => {
     setCustomShapes(project.customShapes)
@@ -56,12 +62,15 @@ export default function App() {
         <Designer
           settings={settings}
           onChange={patch}
-          onResetAll={resetAll}
+          onResetAll={openReset}
           customShapes={customShapes}
           setCustomShapes={setCustomShapes}
           onImportProject={importProject}
           initialView={initialView}
         />
+      )}
+      {resetOpen && (
+        <ResetDialog shapeCount={customShapes.length} onCancel={() => setResetOpen(false)} onReset={doReset} />
       )}
     </I18nContext.Provider>
   )

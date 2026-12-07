@@ -3,7 +3,6 @@ import { scaleToWidth } from '../geometry/outline'
 import type { CutterParams, OffsetOptions, Polygon } from '../geometry/types'
 import { DEFAULT_OFFSET_OPTIONS } from '../config/defaults'
 import { meshToBinarySTL } from './stl'
-import { zipFiles } from './zip'
 
 /** Allowed inner widths (mm) for batch sizes; same range as the single-size control. */
 export const BATCH_SIZE_LIMITS = { min: 10, max: 150 }
@@ -94,5 +93,5 @@ export async function buildBatchZip(
     options.onProgress?.(i + 1, sizes.length)
     await tick()
   }
-  return zipFiles(files)
+  return (await import('./zip')).zipFiles(files)
 }

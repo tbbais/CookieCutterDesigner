@@ -4,7 +4,7 @@ import type { Vec2 } from '../src/geometry/types'
 import { isSimplePolygon, resolveCustomShapeRaw } from '../src/shapes/customShape'
 import { createBlobShape } from '../src/shapes/library'
 import { fullToHalf, halfToFull } from '../src/shapes/mirror'
-import { fitView, gridStep, snapPoint, zoomAt } from '../src/ui/editorView'
+import { fitView, gridStep, pinchView, snapPoint, zoomAt, type View } from '../src/ui/editorView'
 import { emptyHistory, pushHistory, redoHistory, undoHistory } from '../src/ui/history'
 
 describe('history', () => {
@@ -83,5 +83,39 @@ describe('editor view helpers', () => {
     expect(z.w).toBe(50)
     expect(z.cx).toBe(5)
     expect(z.cy).toBe(5)
+  })
+})
+
+describe('pinchView', () => {
+  const W = 800
+  const H = 600
+  const toWorld = (v: View, p: Vec2): Vec2 => [v.cx + (p[0] - W / 2) * (v.w / W), v.cy - (p[1] - H / 2) * (v.w / W)]
+  const start: View = { cx: 5, cy: -3, w: 60 }
+
+  it('keeps the world point under the midpoint fixed when only zooming', () => {
+    const m: Vec2 = [300, 200]
+    const v = pinchView(start, W, H, m, m, 100, 200)
+    expect(v.w).toBeCloseTo(30)
+    const a = toWorld(start, m)
+    const b = toWorld(v, m)
+    expect(b[0]).toBeCloseTo(a[0])
+    expect(b[1]).toBeCloseTo(a[1])
+  })
+
+  it('moves the world point with the midpoint (pan plus zoom)', () => {
+    const m0: Vec2 = [300, 200]
+    const m1: Vec2 = [350, 260]
+    const v = pinchView(start, W, H, m0, m1, 100, 50)
+    const a = toWorld(start, m0)
+    const b = toWorld(v, m1)
+    expect(b[0]).toBeCloseTo(a[0])
+    expect(b[1]).toBeCloseTo(a[1])
+  })
+
+  it('pans only at equal distance and clamps the zoom', () => {
+    const v = pinchView(start, W, H, [100, 100], [200, 100], 50, 50)
+    expect(v.w).toBe(60)
+    expect(v.cx).toBeCloseTo(5 - 100 * (60 / W))
+    expect(pinchView(start, W, H, [0, 0], [0, 0], 1, 1e6).w).toBe(2)
   })
 })

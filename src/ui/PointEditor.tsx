@@ -13,7 +13,7 @@ import {
   type CustomShape,
 } from '../shapes/customShape'
 import { fullToHalf, halfToFull } from '../shapes/mirror'
-import { fitView, gridStep, snapPoint, zoomAt, type View } from './editorView'
+import { clampViewWidth, fitView, gridStep, pinchView, snapPoint, zoomAt, type View } from './editorView'
 import { emptyHistory, pushHistory, redoHistory, undoHistory, type History } from './history'
 
 interface EditState {
@@ -23,6 +23,8 @@ interface EditState {
 }
 
 type Tool = 'outline' | 'details'
+
+type Pt = { x: number; y: number }
 
 type Drag =
   | { kind: 'point'; index: number; offset: Vec2; pushed: boolean }
@@ -53,6 +55,8 @@ export function PointEditor({ shape, onChange }: Props) {
   const [history, setHistory] = useState<History<EditState>>(emptyHistory)
   const [message, setMessage] = useState<string | null>(null)
   const drag = useRef<Drag | null>(null)
+  const pointers = useRef(new Map<number, Pt>())
+  const pinch = useRef<{ view: View; m0: Vec2; d0: number } | null>(null)
 
   const shapeRef = useRef(shape)
   shapeRef.current = shape
@@ -231,7 +235,8 @@ export function PointEditor({ shape, onChange }: Props) {
       e.preventDefault()
       const at = toWorld(e)
       if (!at) return
-      const factor = Math.exp(e.deltaY * 0.0015)
+      // Trackpad pinch arrives as a wheel event with ctrlKey and small deltas.
+      const factor = Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))
       setView((v) => clampZoom(zoomAt(v, at, factor)))
     }
     el.addEventListener('wheel', onWheel, { passive: false })
@@ -251,6 +256,28 @@ export function PointEditor({ shape, onChange }: Props) {
 
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointers.current.size >= 2) {
+      // A second finger: stop any point drag (keeping its edits as one undo step) and start a pinch.
+      if (drag.current) {
+        drag.current = null
+        for (const id of pointers.current.keys()) {
+          if (svgRef.current?.hasPointerCapture(id)) svgRef.current.releasePointerCapture(id)
+        }
+      }
+      if (!pinch.current && pointers.current.size === 2) {
+        const rect = svgRef.current?.getBoundingClientRect()
+        const [a, b] = [...pointers.current.values()] as [Pt, Pt]
+        if (rect) {
+          pinch.current = {
+            view: viewRef.current,
+            m0: [(a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top],
+            d0: Math.hypot(a.x - b.x, a.y - b.y),
+          }
+        }
+      }
+      return
+    }
     const target = e.target as Element
     const pointEl = target.closest('[data-point]')
     const edgeEl = target.closest('[data-edge]')
@@ -298,6 +325,16 @@ export function PointEditor({ shape, onChange }: Props) {
   }
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pinch.current) {
+      const rect = svgRef.current?.getBoundingClientRect()
+      const [a, b] = [...pointers.current.values()]
+      if (rect && a && b) {
+        const m1: Vec2 = [(a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top]
+        setView(pinchView(pinch.current.view, rect.width, rect.height, pinch.current.m0, m1, pinch.current.d0, Math.hypot(a.x - b.x, a.y - b.y)))
+      }
+      return
+    }
     const d = drag.current
     if (!d) {
       if (tool === 'details' && draftRef.current) {
@@ -352,6 +389,12 @@ export function PointEditor({ shape, onChange }: Props) {
   }
 
   const endDrag = (e: React.PointerEvent<SVGSVGElement>) => {
+    pointers.current.delete(e.pointerId)
+    if (pinch.current) {
+      if (pointers.current.size < 2) pinch.current = null
+      if (svgRef.current?.hasPointerCapture(e.pointerId)) svgRef.current.releasePointerCapture(e.pointerId)
+      return
+    }
     const d = drag.current
     drag.current = null
     if (d?.kind === 'bg' && !d.moved && e.type === 'pointerup') addDraftPoint(d.world)
@@ -565,6 +608,4 @@ export function PointEditor({ shape, onChange }: Props) {
   )
 }
 
-function clampZoom(v: View): View {
-  return { ...v, w: Math.min(2000, Math.max(2, v.w)) }
-}
+const clampZoom = clampViewWidth
